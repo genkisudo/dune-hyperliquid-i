@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "skills": {
+    "dune": {
+      "source": "duneanalytics/skills",
+      "sourceType": "github",
+      "computedHash": "4eab83474d7b975002a85da55a51d7bc87bbd43011cc2bb09157daf387b5bf03"
+    }
+  }
+}

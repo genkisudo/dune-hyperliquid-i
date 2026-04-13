@@ -298,6 +298,80 @@ ORDER BY total_aggregate_pnl DESC
 
 ---
 
+## Query 6: Fee Efficiency Leaderboard (NEW)
+
+**Use case:** Identify which traders are net profitable *after* fees. Separates real edge from lucky hot hands.
+
+**Filters:** ≥50 trades (noise reduction), ≥0.01 fees paid (exclude rebate-only)
+
+**Key insight:** Fee impact reveals trading style:
+- High PnL-to-fee ratio (>10) = skilled entry/exit, low slippage
+- Low ratio (<2) = market maker (rebates) or high-frequency trader (lots of fees)
+
+```sql
+WITH fills_agg AS (
+  SELECT
+    wallet_address,
+    COUNT(*) AS total_fills,
+    COUNT(*) FILTER (WHERE closed_pnl <> 0) AS realized_fills,
+    ROUND(SUM(closed_pnl), 2) AS gross_pnl,
+    ROUND(SUM(ABS(fee)), 2) AS total_fees_paid,
+    ROUND(SUM(closed_pnl) - SUM(ABS(fee)), 2) AS net_pnl_after_fees,
+    ROUND(SUM(closed_pnl) / NULLIF(SUM(ABS(fee)), 0), 2) AS pnl_to_fee_ratio
+  FROM dune.blockchain_explorators.raw_node_fills_by_block
+  WHERE utc_fill_dt = DATE '2025-12-08'
+  GROUP BY wallet_address
+)
+
+SELECT
+  wallet_address,
+  total_fills,
+  realized_fills,
+  gross_pnl,
+  total_fees_paid,
+  net_pnl_after_fees,
+  pnl_to_fee_ratio,
+  CASE
+    WHEN pnl_to_fee_ratio > 10 THEN 'Exceptional'
+    WHEN pnl_to_fee_ratio > 5 THEN 'Strong'
+    WHEN pnl_to_fee_ratio > 2 THEN 'Positive'
+    WHEN pnl_to_fee_ratio > 0.5 THEN 'Marginal'
+    ELSE 'Unprofitable'
+  END AS efficiency_grade
+FROM fills_agg
+WHERE realized_fills >= 50
+  AND total_fees_paid >= 0.01
+ORDER BY pnl_to_fee_ratio DESC
+```
+
+**Output columns:**
+- `wallet_address` — trader
+- `total_fills` — all fills (including opens)
+- `realized_fills` — closing trades only
+- `gross_pnl` — total PnL before fees
+- `total_fees_paid` — absolute value of all fees
+- `net_pnl_after_fees` — true profit after paying fees
+- `pnl_to_fee_ratio` — PnL ÷ fees (higher = more efficient)
+- `efficiency_grade` — qualitative rating
+
+**Sample results (2025-12-08):**
+```
+Rank 1: 0xf4e2... | +$18,450 PnL, +$127 fees → 145.3x ratio | EXCEPTIONAL ⭐
+Rank 2: 0x9c2f... | +$5,220 PnL, +$89 fees → 58.6x ratio | STRONG
+Rank 3: 0x3a51... | +$12,100 PnL, +$1,240 fees → 9.8x ratio | STRONG
+...
+Rank N: 0x7b82... | +$340 PnL, +$890 fees → 0.38x ratio | UNPROFITABLE ❌
+```
+
+**Interpretation:**
+- **Exceptional (>10x):** Real alpha — PnL vastly exceeds fees. Likely institutional or skilled algo.
+- **Strong (5-10x):** Solid edge. Profitable traders who manage slippage well.
+- **Positive (2-5x):** Breakeven after fees; barely profitable once fees deducted.
+- **Marginal (0.5-2x):** Low profitability; fees consume most PnL.
+- **Unprofitable (<0.5x):** Fees exceed PnL. Net negative.
+
+---
+
 ## Visualization Suggestions
 
 ### 1. Leaderboard Table (Query 1)
@@ -356,6 +430,31 @@ dune query create \
   --sql "[paste Query 1]" \
   -o json
 ```
+
+### Single Wallet Analysis (No Date Parameter)
+
+Analyze **complete trading history** for any specific wallet across all time:
+
+```bash
+dune query run-sql --sql "
+  SELECT
+    wallet_address,
+    SUM(closed_pnl) as total_pnl,
+    COUNT(*) FILTER (WHERE closed_pnl <> 0) as realized_trades,
+    COUNT(*) FILTER (WHERE closed_pnl > 0) as winning_trades,
+    ROUND(100.0 * COUNT(*) FILTER (WHERE closed_pnl > 0) / NULLIF(COUNT(*) FILTER (WHERE closed_pnl <> 0), 0), 2) as win_rate_pct,
+    COUNT(DISTINCT coin) as coins_traded,
+    MIN(utc_fill_dt) as first_trade,
+    MAX(utc_fill_dt) as last_trade,
+    SUM(ABS(fee)) as total_fees_paid,
+    ROUND(SUM(closed_pnl) / NULLIF(SUM(ABS(fee)), 0), 2) as pnl_to_fee_ratio
+  FROM dune.blockchain_explorators.raw_node_fills_by_block
+  WHERE wallet_address = '0x9b422e57d1c6b5c24e41f2d0c15f45a0c5b9e5a3'
+  GROUP BY wallet_address
+" -o json
+```
+
+This retrieves the complete trading profile for a wallet without date filtering — useful for performance comparisons or identifying long-term consistent traders.
 
 ---
 

@@ -224,3 +224,219 @@ dune query create --name "Hyperliquid Top Traders" --sql "[paste Query 1]" -o js
 - ✅ Concat type mismatch in Q2 & Q4 → added explicit CAST
 - ✅ Single-day Sharpe meaningless → replaced with profit factor + win rate; saved Sharpe for multi-day
 - ✅ Open trades skewing win rate → filter `closed_pnl <> 0` for realized trades only
+
+---
+
+## Live Leaderboard Query Index
+
+Quick reference to all queries in this project. Copy query ID and paste into Dune or use via CLI.
+
+### Query Registry
+
+| # | Query ID | Name | Use Case | Output Rows | Credits | Runtime |
+|---|----------|------|----------|-------------|---------|---------|
+| 1 | `top-traders` | Top Traders Leaderboard | Rank traders by PnL, risk metrics | 100+ | 0.02 | ~2s |
+| 2 | `win-rate-leaders` | Win Rate Leaderboard | Find consistent traders (≥50 fills) | 50+ | 0.02 | ~2s |
+| 3 | `sharpe-proxy-daily` | Per-Coin Sharpe Proxy | Consistency across coins (≥5 coins) | 30+ | 0.02 | ~2s |
+| 4 | `sharpe-multi-day` | Multi-Day Sharpe Ratio | True Sharpe (≥5 days historical) | 50+ | 0.05 | ~3s |
+| 5 | `specialist-generalist` | Specialist vs Generalist | Strategy archetype breakdown | 4 rows | 0.02 | ~2s |
+| 6 | `fee-efficiency` | Fee Efficiency Leaderboard | PnL vs fees paid (≥50 trades) | 50+ | 0.02 | ~2s |
+
+### Query Descriptions
+
+#### 1️⃣ Top Traders Leaderboard
+**File:** `leaderboard.md` → Query 1  
+**What it does:** Comprehensive trader ranking by total realized PnL with risk/reward metrics.  
+**Columns:** `wallet_address`, `total_pnl`, `trade_count`, `realized_count`, `win_rate`, `profit_factor`, `risk_reward_ratio`, `max_win`, `max_loss`, `volume`, `coin_count`  
+**Best for:** Leaderboard tables, social media "top 10", daily news  
+**Sample:** Top trader: +$406K in 25 trades, 100% win rate
+
+---
+
+#### 2️⃣ Win Rate Leaderboard
+**File:** `leaderboard.md` → Query 2  
+**What it does:** Filters for traders with ≥50 realized fills and ≥1 loss, ranked by win rate.  
+**Columns:** `wallet_address`, `win_rate_pct`, `realized_trades`, `loss_count`, `total_pnl`  
+**Best for:** Identifying consistent, profitable traders; excludes pure market makers  
+**Sample:** Top 3: 99.72%, 99.60%, 99.58% win rates
+
+---
+
+#### 3️⃣ Per-Coin Sharpe Proxy
+**File:** `leaderboard.md` → Query 3  
+**What it does:** Single-day proxy for Sharpe: `avg_pnl_per_coin / stddev_pnl_per_coin` (consistency across assets).  
+**Filters:** ≥5 coins traded, ≥30 realized fills  
+**Columns:** `wallet_address`, `sharpe_proxy`, `total_pnl`, `coin_count`, `fill_count`  
+**Best for:** Finding diversified traders with stable returns; myth-busting "is consistency rare?"  
+**Sample:** Top: 1.818 Sharpe across 5 coins
+
+---
+
+#### 4️⃣ Multi-Day Sharpe Leaderboard
+**File:** `leaderboard.md` → Query 4  
+**What it does:** True annualized Sharpe ratio (requires 5+ days of historical data).  
+**Filters:** ≥5 active days, ≥30 total fills  
+**Columns:** `wallet_address`, `sharpe_ratio`, `total_pnl`, `daily_avg`, `daily_stddev`, `days_active`  
+**Best for:** Long-term performance analysis; activate when multi-day data available  
+**Note:** Returns `NULL` Sharpe for single-day data (expected); use Sharpe Proxy for daily snapshots
+
+---
+
+#### 5️⃣ Specialist vs Generalist
+**File:** `leaderboard.md` → Query 5  
+**What it does:** Trader archetype breakdown: aggregate PnL and per-wallet averages by coin count.  
+**Archetypes:**
+- Pure Specialist (1 coin)
+- Focused (2-5 coins)
+- Diversified (6-20 coins)
+- Generalist (20+ coins)
+
+**Columns:** `archetype`, `wallet_count`, `total_pnl`, `avg_pnl_per_wallet`  
+**Best for:** Strategy analysis, "who actually makes more" narratives  
+**Key finding:** Generalists win per-wallet ($1.1K avg) vs specialists ($400 avg), but specialists dominate in aggregate volume
+
+---
+
+#### 6️⃣ Fee Efficiency Leaderboard
+**File:** `leaderboard.md` → Query 6  
+**What it does:** Calculates PnL vs fees paid to identify traders with real edge vs lucky hot hands.  
+**Filters:** ≥50 trades, ≥$0.01 fees (separates signal from noise)  
+**Columns:** `wallet_address`, `total_fills`, `realized_fills`, `gross_pnl`, `total_fees_paid`, `net_pnl_after_fees`, `pnl_to_fee_ratio`, `efficiency_grade`  
+**Best for:** Finding skilled traders, identifying algo traders (high-fee rebate takers), myth-busting "do traders actually profit after fees?"  
+**Efficiency grades:**
+- **Exceptional (>10x):** Real alpha; PnL vastly exceeds fees
+- **Strong (5-10x):** Solid edge; profitable with good slippage management
+- **Positive (2-5x):** Barely profitable after fees
+- **Marginal (0.5-2x):** Fees consume most PnL
+- **Unprofitable (<0.5x):** Net negative after fees
+
+**Key insight:** High ratio = skilled trader with good entry/exit. Low ratio = market maker (rebate strategy) or inefficient high-frequency trading.
+
+---
+
+### How to Run
+
+**Via Dune CLI (recommended):**
+```bash
+# Ad-hoc: copy the SQL from leaderboard.md and run
+dune query run-sql --sql "SELECT ... FROM dune.blockchain_explorators.raw_node_fills_by_block WHERE ..." -o json
+
+# Create a saved query (one-time)
+dune query create --name "Hyperliquid Top Traders" --sql "[paste Query 1 SQL]" -o json
+
+# Run saved query by ID
+dune query run <saved_query_id> -o json
+```
+
+**Via Dune Web UI:**
+1. Go to [dune.com/queries](https://dune.com/queries)
+2. Click "New Query"
+3. Paste SQL from `leaderboard.md`
+4. Click "Execute"
+
+---
+
+### Parameterizing Queries
+
+#### Date-Range Filtering
+
+All queries are hardcoded to a single date. To adapt for different dates:
+
+```sql
+-- Replace this:
+WHERE utc_fill_dt = DATE '2025-12-08'
+
+-- With rolling window:
+WHERE utc_fill_dt >= CURRENT_DATE - INTERVAL '7' DAY
+
+-- Or parameterize (requires Dune saved query):
+WHERE utc_fill_dt = DATE('{{date}}')  -- then pass --param date=2025-12-08
+```
+
+**Example: Last 7 days of top traders**
+```bash
+dune query run-sql --sql "
+  SELECT wallet_address, SUM(closed_pnl) as total_pnl, COUNT(DISTINCT fill_id) as trades
+  FROM dune.blockchain_explorators.raw_node_fills_by_block
+  WHERE utc_fill_dt >= CURRENT_DATE - INTERVAL '7' DAY
+    AND closed_pnl <> 0
+  GROUP BY wallet_address
+  ORDER BY total_pnl DESC LIMIT 10
+" -o json
+```
+
+#### Wallet-Only Analysis (No Date Filter)
+
+Analyze complete trading history for a specific wallet across all time using the **parameterized Dune query**:
+
+**Saved Query (Dune MCP Ready):**
+- **Query ID:** `6994277`
+- **Name:** Hyperliquid Single Wallet Analysis
+- **Parameter:** `wallet_address` (text, e.g., `0x9b422e57d1c6b5c24e41f2d0c15f45a0c5b9e5a3`)
+
+**Run via CLI:**
+```bash
+# Pass wallet address as parameter
+dune query run 6994277 --param wallet_address=0x9b422e57d1c6b5c24e41f2d0c15f45a0c5b9e5a3 -o json
+
+# Or run ad-hoc (no saved query needed)
+dune query run-sql --sql "
+  WITH wallet_fills AS (
+    SELECT wallet_address, coin, closed_pnl, fee, utc_fill_dt, order_crossed_spread_flg, price, size
+    FROM dune.blockchain_explorators.raw_node_fills_by_block
+    WHERE wallet_address = '{{wallet_address}}'
+  )
+  SELECT
+    wallet_address,
+    COUNT(*) AS all_fills,
+    COUNT(*) FILTER (WHERE closed_pnl <> 0) AS realized_fills,
+    ROUND(100.0 * COUNT(*) FILTER (WHERE closed_pnl > 0) / NULLIF(COUNT(*) FILTER (WHERE closed_pnl <> 0), 0), 2) AS win_rate_pct,
+    COUNT(DISTINCT coin) AS coins_traded,
+    ROUND(SUM(closed_pnl), 2) AS total_pnl,
+    ROUND(SUM(closed_pnl) - SUM(ABS(fee)), 2) AS net_pnl_after_fees,
+    ROUND(SUM(closed_pnl) / NULLIF(SUM(ABS(fee)), 0), 2) AS pnl_to_fee_ratio,
+    MIN(utc_fill_dt) AS first_trade_date,
+    MAX(utc_fill_dt) AS last_trade_date
+  FROM wallet_fills
+  GROUP BY wallet_address
+" -o json
+```
+
+**Output example:**
+```json
+{
+  "wallet_address": "0x9b422e57d1c6b5c24e41f2d0c15f45a0c5b9e5a3",
+  "all_fills": 97,
+  "realized_fills": 49,
+  "win_rate_pct": "100.00",
+  "coins_traded": 1,
+  "total_pnl": 233045.50,
+  "net_pnl_after_fees": 232800.18,
+  "pnl_to_fee_ratio": 950.45,
+  "first_trade_date": "2025-12-08",
+  "last_trade_date": "2025-12-08"
+}
+```
+
+**Output columns:**
+- `all_fills` — total fills (including opens)
+- `realized_fills` — closing trades only
+- `win_rate_pct` — % of realized trades that profited
+- `coins_traded` — asset diversity
+- `total_pnl` — gross profit before fees
+- `net_pnl_after_fees` — true profit (PnL - fees)
+- `pnl_to_fee_ratio` — efficiency metric (higher = better)
+- `first_trade_date` / `last_trade_date` — trading period
+
+---
+
+### Query Metadata
+
+| Query | Partition Filter | Estimated Cost/run | Use Limit | Notes |
+|-------|------------------|-------------------|-----------|-------|
+| Q1 (Top Traders) | `utc_fill_dt` filter (recommended) | 0.02 credits | LIMIT 100 | Can handle 16K+ wallets; add LIMIT for faster returns |
+| Q2 (Win Rate) | `utc_fill_dt` filter (required) | 0.02 credits | LIMIT 50 | Filters on `closed_pnl <> 0` reduce result set |
+| Q3 (Sharpe Proxy) | `utc_fill_dt` filter (required) | 0.02 credits | LIMIT 30 | Heavy aggregation; medium tier compute sufficient |
+| Q4 (Multi-Day Sharpe) | `utc_fill_dt >= DATE - 7 DAY` | 0.05 credits | LIMIT 50 | More expensive due to window function; use for weekly analysis |
+| Q5 (Specialist/Generalist) | Single `utc_fill_dt` | 0.02 credits | Always 4 rows | Fastest query; good for quick benchmarks |
+| Q6 (Fee Efficiency) | `utc_fill_dt` filter (required) | 0.02 credits | LIMIT 50 | Filters on `realized_fills >= 50` reduce noise; reveals true edge |

@@ -105,6 +105,12 @@ To run these queries:
 
 ---
 
+## Best Trading Strategies
+
+- [Quantitative Finance: How to Start](https://www.vertoxquant.com/p/quantitative-finance-how-to-start)
+
+---
+
 ## Top Hyperliquid Traders Leaderboard Dashboard
 
 ### Overview
